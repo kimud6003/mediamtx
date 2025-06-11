@@ -18,6 +18,7 @@ env:
   PROJECT: pia-mediamtx
   DOCKER_IMAGE_NAME: devpia/pia-mediamtx
   PUBLIC_KEY_PATH: '/etc/containerd/ocicrypt/keys/pia-containerd-public-key.pem'
+  MS_TEAMS_WEBHOOK_URI: ${{ secrets.MS_TEAMS_WEBHOOK_URI }}
 
 jobs:
   build-and-deploy:
@@ -84,7 +85,7 @@ jobs:
           docker push $DOCKER_IMAGE_NAME:latest
 
       - name: Notify to Microsoft Teams (optional)
-        if: always() && secrets.MS_TEAMS_WEBHOOK_URI != ''
+        if: env.MS_TEAMS_WEBHOOK_URI
         uses: patrickpaulin/ms-teams-deploy-card@master
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
