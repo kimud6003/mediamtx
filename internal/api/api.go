@@ -327,11 +327,11 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 	const minioUrl = "http://172.168.47.35:32702"
 	// mc 업로드
 	mcCmd := exec.Command("bash", "-c", fmt.Sprintf(`mc alias set minio %s %s %s &&
-		mc cp %s minio/%s/%s &&
-		mc cp %s minio/%s/%s`,
+		mc cp %s minio/%s/%s/%s &&
+		mc cp %s minio/%s/%s/%s`,
 		minioUrl, req.AccessKey, req.SecretKey,
-		req.ThumbnailDir + '/' + req.FHDImage, req.MinioBucket, req.FHDImage,
-		req.ThumbnailDir + '/' + req.SmallImage, req.MinioBucket, req.SmallImage,
+		req.FHDImage, req.MinioBucket, req.ThumbnailDir, req.FHDImage,
+		req.SmallImage, req.MinioBucket, req.ThumbnailDir, req.SmallImage,
 	))
 
 	mcOut, err := mcCmd.CombinedOutput()
@@ -351,7 +351,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		"width": "%s",
 		"height": "%s",
 		"fps": "%s",
-		"thumbnailDir": "%s",
+		"thumbnailDir": "%s"
 	}`, req.Organization, width, height, fps, req.ThumbnailDir)
 
 	reqPatch, err := http.NewRequest(
