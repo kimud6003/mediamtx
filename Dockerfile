@@ -1,5 +1,5 @@
 # 1. Build Stage: Golang을 포함한 이미지에서 빌드
-FROM golang:1.23-alpine AS builder
+FROM golang:1.24-alpine AS builder
 
 # 필수 패키지 설치
 RUN apk update && apk add --no-cache \
