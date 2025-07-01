@@ -401,4 +401,5 @@ type ThumbnailUploadRequest struct {
 	APIServerEndpoint         string `json:"apiServerEndpoint"`
 	VideoID                   string `json:"videoId"`
 	FilesystemID              string `json:"filesystemId"`
+	ThumbnailDir              string `json:"thumbnailDir"`
 }
