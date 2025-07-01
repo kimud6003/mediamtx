@@ -330,8 +330,8 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		mc cp %s minio/%s/%s &&
 		mc cp %s minio/%s/%s`,
 		minioUrl, req.AccessKey, req.SecretKey,
-		req.FHDImage, req.MinioBucket, req.FHDImage,
-		req.SmallImage, req.MinioBucket, req.SmallImage,
+		req.ThumbnailDir + '/' + req.FHDImage, req.MinioBucket, req.FHDImage,
+		req.ThumbnailDir + '/' + req.SmallImage, req.MinioBucket, req.SmallImage,
 	))
 
 	mcOut, err := mcCmd.CombinedOutput()
@@ -350,8 +350,9 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		"organization": "%s",
 		"width": "%s",
 		"height": "%s",
-		"fps": "%s"
-	}`, req.Organization, width, height, fps)
+		"fps": "%s",
+		"thumbnailDir": "%s",
+	}`, req.Organization, width, height, fps, req.ThumbnailDir)
 
 	reqPatch, err := http.NewRequest(
 		http.MethodPatch,
