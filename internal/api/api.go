@@ -341,6 +341,13 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 	}
 	a.Log(logger.Info, "MinIO upload successfully for cameraID=%s", req.CameraID)
 
+	if err := os.Remove(req.FHDImage); err != nil {
+		a.Log(logger.Warn, "Failed to delete FHDImage: %s, err=%v", req.FHDImage, err)
+	}
+	if err := os.Remove(req.SmallImage); err != nil {
+		a.Log(logger.Warn, "Failed to delete SmallImage: %s, err=%v", req.SmallImage, err)
+	}
+
 	// ffprobe 정보 수집
 	width := probeValue(ctx, req.RTSPPort, req.RTSPPath, "width")
 	height := probeValue(ctx, req.RTSPPort, req.RTSPPath, "height")
