@@ -308,7 +308,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 
 	// TODO: Path랑 Port는 환경변수가 없어서 api server 단에서 수정 필요
 	// TODO: rtspHost는 localhost로 변경 필요
-	const rtspHost = "172.168.47.35"
+	const rtspHost = "127.0.0.1"
 	// FFmpeg 명령어 실행
 	cmd := exec.Command("bash", "-c", fmt.Sprintf(`ffmpeg -y -i "rtsp://%s:%d/%s" -vf scale=%s -vframes 1 %s && ffmpeg -y -i "rtsp://%s:%d/%s" -vf scale=%s -vframes 1 %s`,
 		rtspHost, req.RTSPPort, req.RTSPPath, req.CameraRoiDefaultSize, req.FHDImage,
@@ -327,11 +327,11 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 	const minioUrl = "http://172.168.47.35:32702"
 	// mc 업로드
 	mcCmd := exec.Command("bash", "-c", fmt.Sprintf(`mc alias set minio %s %s %s &&
-		mc cp %s minio/%s/%s &&
-		mc cp %s minio/%s/%s`,
+		mc cp %s minio/%s/%s/%s &&
+		mc cp %s minio/%s/%s/%s`,
 		minioUrl, req.AccessKey, req.SecretKey,
-		req.FHDImage, req.MinioBucket, req.FHDImage,
-		req.SmallImage, req.MinioBucket, req.SmallImage,
+		req.FHDImage, req.MinioBucket, req.ThumbnailDir, req.FHDImage,
+		req.SmallImage, req.MinioBucket, req.ThumbnailDir, req.SmallImage,
 	))
 
 	mcOut, err := mcCmd.CombinedOutput()
@@ -340,6 +340,13 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		return
 	}
 	a.Log(logger.Info, "MinIO upload successfully for cameraID=%s", req.CameraID)
+
+	if err := os.Remove(req.FHDImage); err != nil {
+		a.Log(logger.Warn, "Failed to delete FHDImage: %s, err=%v", req.FHDImage, err)
+	}
+	if err := os.Remove(req.SmallImage); err != nil {
+		a.Log(logger.Warn, "Failed to delete SmallImage: %s, err=%v", req.SmallImage, err)
+	}
 
 	// ffprobe 정보 수집
 	width := probeValue(ctx, req.RTSPPort, req.RTSPPath, "width")
@@ -350,8 +357,9 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		"organization": "%s",
 		"width": "%s",
 		"height": "%s",
-		"fps": "%s"
-	}`, req.Organization, width, height, fps)
+		"fps": "%s",
+		"thumbnailDir": "%s"
+	}`, req.Organization, width, height, fps, req.ThumbnailDir)
 
 	reqPatch, err := http.NewRequest(
 		http.MethodPatch,
@@ -383,34 +391,35 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 
 	a.Log(logger.Info, "Request to Cron server for updating metadata successfully in camera=%s", req.CameraID)
 
-	streamPayload := fmt.Sprintf(`{
+	ctx.JSON(http.StatusOK, gin.H{"status": "thumbnail captured and uploaded"})
+
+	go func() {
+		streamPayload := fmt.Sprintf(`{
 		"organization": "%s",
 		"cameraId": %s,
 		"streamId": "%s",
 		"filesystemId": %s
-	}`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
+		}`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
 
-	resp2, err := http.Post(
-		req.APIServerEndpoint,
-		"application/json",
-		bytes.NewBufferString(streamPayload),
-	)
-	if err != nil {
-		a.writeError(ctx, http.StatusInternalServerError, fmt.Errorf("Metadata post error: %v", err))
-		return
-	}
-	defer resp2.Body.Close()
+		resp2, err := http.Post(
+			req.APIServerEndpoint,
+			"application/json",
+			bytes.NewBufferString(streamPayload),
+		)
+		if err != nil {
+			a.Log(logger.Error, "Metadata post error: %v", err)
+			return
+		}
+		defer resp2.Body.Close()
 
-	if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
-		bodyBytes, _ := io.ReadAll(resp2.Body)
-		a.writeError(ctx, http.StatusBadGateway, fmt.Errorf(
-			"API server returned %d: %s", resp2.StatusCode, string(bodyBytes),
-		))
-		return
-	}
+		if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
+			bodyBytes, _ := io.ReadAll(resp2.Body)
+			a.Log(logger.Error, "API server returned %d: %s", resp2.StatusCode, string(bodyBytes))
+			return
+		}
 
-	a.Log(logger.Info, "Request to Api server for request AI Server successfully in camera=%s", req.CameraID)
-	ctx.JSON(http.StatusOK, gin.H{"status": "thumbnail captured and uploaded"})
+		a.Log(logger.Info, "Request to API server for AI inference successful. camera=%s", req.CameraID)
+	}()
 }
 
 func probeValue(ctx *gin.Context, port int, path, key string) string {
