@@ -1,0 +1,107 @@
+name: Build and Deploy pia-mediamtx
+
+on:
+  pull_request:
+    branches:
+      - master
+      - stage
+      - dev
+      - test
+  workflow_dispatch:
+    inputs:
+      base_branch:
+        description: '배포 대상 브랜치 (예: dev, stage, master)'
+        required: true
+        default: 'dev'
+
+concurrency:
+  group: pia-mediamtx-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROJECT: pia-mediamtx
+  DOCKER_IMAGE_NAME: devpia/pia-mediamtx
+  PUBLIC_KEY_PATH: '/etc/containerd/ocicrypt/keys/pia-containerd-public-key.pem'
+  MS_TEAMS_WEBHOOK_URI: ${{ secrets.MS_TEAMS_WEBHOOK_URI }}
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          tags: true
+
+      - name: Determine and Bump Version
+        uses: satackey/action-js-inline@v0.0.2
+        id: versioning
+        with:
+          required-packages: semver
+          script: |
+            const core = require('@actions/core');
+            const { execSync } = require('child_process');
+            const semver = require('semver');
+
+            const prefix = 'pia-mediamtx-v';
+            const ref = process.env.GITHUB_REF || '';
+            const branch = ref.split('/').pop();
+            const tagList = execSync('git tag', { encoding: 'utf8' })
+              .split('\n')
+              .filter(tag => tag.startsWith(prefix))
+              .sort((a, b) => semver.rcompare(a.replace(prefix, ''), b.replace(prefix, '')));
+
+            let current = tagList.length > 0 ? tagList[0].replace(prefix, '') : '0.0.0';
+            let next;
+            switch (branch) {
+              case 'master': next = semver.inc(current, 'major'); break;
+              case 'stage': next = semver.inc(current, 'minor'); break;
+              default: next = semver.inc(current, 'patch'); break;
+            }
+
+            const tag = `${prefix}${next}`;
+            core.setOutput('tag', tag);
+            core.setOutput('version', next);
+
+      - name: Create Git Tag and Push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag ${{ steps.versioning.outputs.tag }}
+          git push origin ${{ steps.versioning.outputs.tag }}
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and Tag Docker Image
+        run: |
+          docker build -t $DOCKER_IMAGE_NAME:${{ steps.versioning.outputs.version }} .
+          docker tag $DOCKER_IMAGE_NAME:${{ steps.versioning.outputs.version }} $DOCKER_IMAGE_NAME:latest
+
+      - name: Push Docker Image to Docker Hub
+        run: |
+          docker push $DOCKER_IMAGE_NAME:${{ steps.versioning.outputs.version }}
+          docker push $DOCKER_IMAGE_NAME:latest
+
+      - name: Notify to Microsoft Teams (optional)
+        if: env.MS_TEAMS_WEBHOOK_URI
+        uses: patrickpaulin/ms-teams-deploy-card@master
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          webhook-uri: ${{ secrets.MS_TEAMS_WEBHOOK_URI }}
+          card-layout-exit: complete
+          environment: ${{ github.ref_name }}
+          timezone: 'Asia/Seoul'
+          custom-facts: |
+            - name: Project
+              value: pia-mediamtx
+            - name: Tag
+              value: ${{ steps.versioning.outputs.version }}
+            - name: Docker Image
+              value: $DOCKER_IMAGE_NAME:${{ steps.versioning.outputs.version }}
+

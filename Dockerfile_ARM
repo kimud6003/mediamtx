@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.4
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
 
 ARG TARGETARCH
@@ -44,4 +43,3 @@ COPY rtsp_process.sh /bin/rtsp_process.sh
 RUN chmod 777 /bin/rtsp_process.sh
 
 ENV MTX_RTSPTRANSPORTS=tcp
-ENTRYPOINT ["/bin/mediamtx"]
