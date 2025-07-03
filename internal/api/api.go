@@ -348,50 +348,50 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		a.Log(logger.Warn, "Failed to delete SmallImage: %s, err=%v", req.SmallImage, err)
 	}
 
-	// ffprobe 정보 수집
-	width := probeValue(ctx, req.RTSPPort, req.RTSPPath, "width")
-	height := probeValue(ctx, req.RTSPPort, req.RTSPPath, "height")
-	fps := probeFPS(ctx, req.RTSPPort, req.RTSPPath)
-
-	thumbnailPayload := fmt.Sprintf(`{
-		"organization": "%s",
-		"width": "%s",
-		"height": "%s",
-		"fps": "%s",
-		"thumbnailDir": "%s"
-	}`, req.Organization, width, height, fps, req.ThumbnailDir)
-
-	reqPatch, err := http.NewRequest(
-		http.MethodPatch,
-		req.CronServerHost+"/thumbnail/"+req.CameraID,
-		bytes.NewBufferString(thumbnailPayload),
-	)
-
-	if err != nil {
-		a.writeError(ctx, http.StatusInternalServerError, fmt.Errorf("Failed to create PATCH request: %v", err))
-		return
-	}
-
-	reqPatch.Header.Set("Content-Type", "application/json")
-
-	resp1, err := http.DefaultClient.Do(reqPatch)
-	if err != nil {
-		a.writeError(ctx, http.StatusInternalServerError, fmt.Errorf("Cron patch error: %v", err))
-		return
-	}
-	defer resp1.Body.Close()
-
-	if resp1.StatusCode < 200 || resp1.StatusCode >= 300 {
-		bodyBytes, _ := io.ReadAll(resp1.Body)
-		a.writeError(ctx, http.StatusBadGateway, fmt.Errorf(
-			"Cron server returned %d: %s", resp1.StatusCode, string(bodyBytes),
-		))
-		return
-	}
-
-	a.Log(logger.Info, "Request to Cron server for updating metadata successfully in camera=%s", req.CameraID)
-
 	ctx.JSON(http.StatusOK, gin.H{"status": "thumbnail captured and uploaded"})
+
+	go func() {
+		width := probeValue(req.RTSPPort, req.RTSPPath, "width")
+		height := probeValue(req.RTSPPort, req.RTSPPath, "height")
+		fps := probeFPS(req.RTSPPort, req.RTSPPath)
+
+		thumbnailPayload := fmt.Sprintf(`{
+			"organization": "%s",
+			"width": "%s",
+			"height": "%s",
+			"fps": "%s",
+			"thumbnailDir": "%s"
+		}`, req.Organization, width, height, fps, req.ThumbnailDir)
+
+		reqPatch, err := http.NewRequest(
+			http.MethodPatch,
+			req.CronServerHost+"/thumbnail/"+req.CameraID,
+			bytes.NewBufferString(thumbnailPayload),
+		)
+
+		if err != nil {
+			a.Log(logger.Error, "Failed to create PATCH request: %v", err)
+			return
+		}
+
+		reqPatch.Header.Set("Content-Type", "application/json")
+
+		resp1, err := http.DefaultClient.Do(reqPatch)
+		if err != nil {
+			a.Log(logger.Error, "Cron patch error: %v", err)
+			return
+		}
+
+		defer resp1.Body.Close()
+
+		if resp1.StatusCode < 200 || resp1.StatusCode >= 300 {
+			bodyBytes, _ := io.ReadAll(resp1.Body)
+			a.Log(logger.Error, "Cron server returned %d: %s", resp1.StatusCode, string(bodyBytes))
+			return
+		}
+
+		a.Log(logger.Info, "Request to Cron server for updating metadata successfully in camera=%s", req.CameraID)
+	}()
 
 	go func() {
 		streamPayload := fmt.Sprintf(`{
@@ -422,13 +422,13 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 	}()
 }
 
-func probeValue(ctx *gin.Context, port int, path, key string) string {
+func probeValue(port int, path, key string) string {
 	cmd := exec.Command("bash", "-c", fmt.Sprintf(`ffprobe -v error -select_streams v:0 -show_entries stream=%s -of csv=p=0 "rtsp://localhost:%d/%s"`, key, port, path))
 	out, _ := cmd.Output()
 	return strings.TrimSpace(string(out))
 }
 
-func probeFPS(ctx *gin.Context, port int, path string) string {
+func probeFPS(port int, path string) string {
 	cmd := exec.Command("bash", "-c", fmt.Sprintf(`ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "rtsp://localhost:%d/%s"`, port, path))
 	out, _ := cmd.Output()
 	parts := strings.Split(strings.TrimSpace(string(out)), "/")
