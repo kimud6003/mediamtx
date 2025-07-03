@@ -348,11 +348,11 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		a.Log(logger.Warn, "Failed to delete SmallImage: %s, err=%v", req.SmallImage, err)
 	}
 
-	ctx.JSON(http.StatusOK, gin.H{"status": "thumbnail captured and uploaded"})
-
 	width := probeValue(ctx, req.RTSPPort, req.RTSPPath, "width")
 	height := probeValue(ctx, req.RTSPPort, req.RTSPPath, "height")
 	fps := probeFPS(ctx, req.RTSPPort, req.RTSPPath)
+
+	ctx.JSON(http.StatusOK, gin.H{"status": "thumbnail captured and uploaded"})
 
 	go func() {
 		thumbnailPayload := fmt.Sprintf(`{
@@ -381,7 +381,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 			a.Log(logger.Error, "Cron patch error: %v", err)
 			return
 		}
-		
+
 		defer resp1.Body.Close()
 
 		if resp1.StatusCode < 200 || resp1.StatusCode >= 300 {
