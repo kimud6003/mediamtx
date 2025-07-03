@@ -348,13 +348,13 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		a.Log(logger.Warn, "Failed to delete SmallImage: %s, err=%v", req.SmallImage, err)
 	}
 
-	width := probeValue(ctx, req.RTSPPort, req.RTSPPath, "width")
-	height := probeValue(ctx, req.RTSPPort, req.RTSPPath, "height")
-	fps := probeFPS(ctx, req.RTSPPort, req.RTSPPath)
-
 	ctx.JSON(http.StatusOK, gin.H{"status": "thumbnail captured and uploaded"})
 
 	go func() {
+		width := probeValue(req.RTSPPort, req.RTSPPath, "width")
+		height := probeValue(req.RTSPPort, req.RTSPPath, "height")
+		fps := probeFPS(req.RTSPPort, req.RTSPPath)
+
 		thumbnailPayload := fmt.Sprintf(`{
 			"organization": "%s",
 			"width": "%s",
@@ -422,13 +422,13 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 	}()
 }
 
-func probeValue(ctx *gin.Context, port int, path, key string) string {
+func probeValue(port int, path, key string) string {
 	cmd := exec.Command("bash", "-c", fmt.Sprintf(`ffprobe -v error -select_streams v:0 -show_entries stream=%s -of csv=p=0 "rtsp://localhost:%d/%s"`, key, port, path))
 	out, _ := cmd.Output()
 	return strings.TrimSpace(string(out))
 }
 
-func probeFPS(ctx *gin.Context, port int, path string) string {
+func probeFPS(port int, path string) string {
 	cmd := exec.Command("bash", "-c", fmt.Sprintf(`ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "rtsp://localhost:%d/%s"`, port, path))
 	out, _ := cmd.Output()
 	parts := strings.Split(strings.TrimSpace(string(out)), "/")
