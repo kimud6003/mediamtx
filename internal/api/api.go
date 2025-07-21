@@ -323,8 +323,8 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 	a.Log(logger.Info, "FFmpeg thumbnails generated successfully for cameraID=%s", req.CameraID)
 
 	// TODO: minio url 변경 필요
-	// const minioUrl = "http://minio.data-lake.svc.cluster.local:9000"
-	const minioUrl = "http://172.168.47.35:32702"
+	const minioUrl = "http://minio.data-lake.svc.cluster.local:9000"
+	// const minioUrl = "http://172.168.47.35:32702"
 	// mc 업로드
 	mcCmd := exec.Command("bash", "-c", fmt.Sprintf(`mc alias set minio %s %s %s &&
 		mc cp %s minio/%s/%s/%s &&
