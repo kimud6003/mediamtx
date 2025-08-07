@@ -7,10 +7,8 @@
 package api
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -310,11 +308,35 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 
 	go func() {
 		const rtspHost = "127.0.0.1"
-		cmd := exec.Command("bash", "-c", fmt.Sprintf(`ffmpeg -y -i "rtsp://%s:%d/%s" -vf scale=%s -vframes 1 %s && ffmpeg -y -i "rtsp://%s:%d/%s" -vf scale=%s -vframes 1 %s`,
-			rtspHost, req.RTSPPort, req.RTSPPath, req.CameraRoiDefaultSize, req.FHDImage,
-			rtspHost, req.RTSPPort, req.RTSPPath, req.CameraThumbnailDefaultSize, req.SmallImage,
-		))
+		rtspURL := fmt.Sprintf("rtsp://%s:%d/%s", rtspHost, req.RTSPPort, req.RTSPPath)
 
+		codecCmd := exec.Command("bash", "-c",
+			fmt.Sprintf(`ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "%s"`, rtspURL))
+		codecOut, err := codecCmd.Output()
+		if err != nil {
+			a.Log(logger.Error, "ffprobe error for cameraID=%s: %v\n%s", req.CameraID, err, codecOut)
+			return
+		}
+		codec := strings.TrimSpace(string(codecOut))
+
+		var ffmpegCmdStr string
+		if codec == "hevc" {
+			// h.265
+			ffmpegCmdStr = fmt.Sprintf(
+				`ffmpeg -y -hwaccel none -c:v hevc -skip_frame nokey -i "%s" -vf scale=%s -vframes 1 %s && ffmpeg -y -hwaccel none -c:v hevc -skip_frame nokey -i "%s" -vf scale=%s -vframes 1 %s`,
+				rtspURL, req.CameraRoiDefaultSize, req.FHDImage,
+				rtspURL, req.CameraThumbnailDefaultSize, req.SmallImage,
+			)
+		} else {
+			// h.264 등 기타
+			ffmpegCmdStr = fmt.Sprintf(
+				`ffmpeg -y -i "%s" -vf scale=%s -vframes 1 %s && ffmpeg -y -i "%s" -vf scale=%s -vframes 1 %s`,
+				rtspURL, req.CameraRoiDefaultSize, req.FHDImage,
+				rtspURL, req.CameraThumbnailDefaultSize, req.SmallImage,
+			)
+		}
+
+		cmd := exec.Command("bash", "-c", ffmpegCmdStr)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			a.Log(logger.Error, "FFmpeg error for cameraID=%s: %v\n%s", req.CameraID, err, out)
@@ -322,82 +344,82 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		}
 		a.Log(logger.Info, "FFmpeg thumbnails generated for cameraID=%s", req.CameraID)
 
-		const minioUrl = "http://minio.data-lake.svc.cluster.local:9000"
-		mcCmd := exec.Command("bash", "-c", fmt.Sprintf(`mc alias set minio %s %s %s &&
-			mc cp %s minio/%s/%s/%s &&
-			mc cp %s minio/%s/%s/%s`,
-			minioUrl, req.AccessKey, req.SecretKey,
-			req.FHDImage, req.MinioBucket, req.ThumbnailDir, req.FHDImage,
-			req.SmallImage, req.MinioBucket, req.ThumbnailDir, req.SmallImage,
-		))
+		// const minioUrl = "http://minio.data-lake.svc.cluster.local:9000"
+		// mcCmd := exec.Command("bash", "-c", fmt.Sprintf(`mc alias set minio %s %s %s &&
+		//     mc cp %s minio/%s/%s/%s &&
+		//     mc cp %s minio/%s/%s/%s`,
+		// 	minioUrl, req.AccessKey, req.SecretKey,
+		// 	req.FHDImage, req.MinioBucket, req.ThumbnailDir, req.FHDImage,
+		// 	req.SmallImage, req.MinioBucket, req.ThumbnailDir, req.SmallImage,
+		// ))
 
-		mcOut, err := mcCmd.CombinedOutput()
-		if err != nil {
-			a.Log(logger.Error, "MinIO upload error for cameraID=%s: %v\n%s", req.CameraID, err, mcOut)
-			return
-		}
-		a.Log(logger.Info, "MinIO upload successful for cameraID=%s", req.CameraID)
+		// mcOut, err := mcCmd.CombinedOutput()
+		// if err != nil {
+		// 	a.Log(logger.Error, "MinIO upload error for cameraID=%s: %v\n%s", req.CameraID, err, mcOut)
+		// 	return
+		// }
+		// a.Log(logger.Info, "MinIO upload successful for cameraID=%s", req.CameraID)
 
-		os.Remove(req.FHDImage)
-		os.Remove(req.SmallImage)
+		// os.Remove(req.FHDImage)
+		// os.Remove(req.SmallImage)
 
-		width := probeValue(req.RTSPPort, req.RTSPPath, "width")
-		height := probeValue(req.RTSPPort, req.RTSPPath, "height")
-		fps := probeFPS(req.RTSPPort, req.RTSPPath)
+		// width := probeValue(req.RTSPPort, req.RTSPPath, "width")
+		// height := probeValue(req.RTSPPort, req.RTSPPath, "height")
+		// fps := probeFPS(req.RTSPPort, req.RTSPPath)
 
-		thumbnailPayload := fmt.Sprintf(`{
-			"organization": "%s",
-			"width": "%s",
-			"height": "%s",
-			"fps": "%s",
-			"thumbnailDir": "%s"
-		}`, req.Organization, width, height, fps, req.ThumbnailDir)
+		// thumbnailPayload := fmt.Sprintf(`{
+		//     "organization": "%s",
+		//     "width": "%s",
+		//     "height": "%s",
+		//     "fps": "%s",
+		//     "thumbnailDir": "%s"
+		// }`, req.Organization, width, height, fps, req.ThumbnailDir)
 
-		reqPatch, err := http.NewRequest(http.MethodPatch,
-			req.CronServerHost+"/thumbnail/"+req.CameraID,
-			bytes.NewBufferString(thumbnailPayload),
-		)
-		if err != nil {
-			a.Log(logger.Error, "Failed to create PATCH request: %v", err)
-			return
-		}
-		reqPatch.Header.Set("Content-Type", "application/json")
-		resp1, err := http.DefaultClient.Do(reqPatch)
-		if err != nil {
-			a.Log(logger.Error, "Cron patch error: %v", err)
-			return
-		}
-		defer resp1.Body.Close()
-		if resp1.StatusCode < 200 || resp1.StatusCode >= 300 {
-			bodyBytes, _ := io.ReadAll(resp1.Body)
-			a.Log(logger.Error, "Cron server returned %d: %s", resp1.StatusCode, string(bodyBytes))
-			return
-		}
-		a.Log(logger.Info, "Metadata PATCH to cron server successful for camera=%s", req.CameraID)
+		// reqPatch, err := http.NewRequest(http.MethodPatch,
+		// 	req.CronServerHost+"/thumbnail/"+req.CameraID,
+		// 	bytes.NewBufferString(thumbnailPayload),
+		// )
+		// if err != nil {
+		// 	a.Log(logger.Error, "Failed to create PATCH request: %v", err)
+		// 	return
+		// }
+		// reqPatch.Header.Set("Content-Type", "application/json")
+		// resp1, err := http.DefaultClient.Do(reqPatch)
+		// if err != nil {
+		// 	a.Log(logger.Error, "Cron patch error: %v", err)
+		// 	return
+		// }
+		// defer resp1.Body.Close()
+		// if resp1.StatusCode < 200 || resp1.StatusCode >= 300 {
+		// 	bodyBytes, _ := io.ReadAll(resp1.Body)
+		// 	a.Log(logger.Error, "Cron server returned %d: %s", resp1.StatusCode, string(bodyBytes))
+		// 	return
+		// }
+		// a.Log(logger.Info, "Metadata PATCH to cron server successful for camera=%s", req.CameraID)
 
-		streamPayload := fmt.Sprintf(`{
-			"organization": "%s",
-			"cameraId": %s,
-			"streamId": "%s",
-			"filesystemId": %s
-		}`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
+		// streamPayload := fmt.Sprintf(`{
+		//     "organization": "%s",
+		//     "cameraId": %s,
+		//     "streamId": "%s",
+		//     "filesystemId": %s
+		// }`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
 
-		resp2, err := http.Post(
-			req.APIServerEndpoint,
-			"application/json",
-			bytes.NewBufferString(streamPayload),
-		)
-		if err != nil {
-			a.Log(logger.Error, "Metadata POST error: %v", err)
-			return
-		}
-		defer resp2.Body.Close()
-		if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
-			bodyBytes, _ := io.ReadAll(resp2.Body)
-			a.Log(logger.Error, "API server returned %d: %s", resp2.StatusCode, string(bodyBytes))
-			return
-		}
-		a.Log(logger.Info, "Metadata POST to API server successful for camera=%s", req.CameraID)
+		// resp2, err := http.Post(
+		// 	req.APIServerEndpoint,
+		// 	"application/json",
+		// 	bytes.NewBufferString(streamPayload),
+		// )
+		// if err != nil {
+		// 	a.Log(logger.Error, "Metadata POST error: %v", err)
+		// 	return
+		// }
+		// defer resp2.Body.Close()
+		// if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
+		// 	bodyBytes, _ := io.ReadAll(resp2.Body)
+		// 	a.Log(logger.Error, "API server returned %d: %s", resp2.StatusCode, string(bodyBytes))
+		// 	return
+		// }
+		// a.Log(logger.Info, "Metadata POST to API server successful for camera=%s", req.CameraID)
 	}()
 }
 
