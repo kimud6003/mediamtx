@@ -447,29 +447,32 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		}
 		a.Log(logger.Info, "Metadata PATCH to cron server successful for camera=%s", req.CameraID)
 
-		streamPayload := fmt.Sprintf(`{
-            "organization": "%s",
-            "cameraId": %s,
-            "streamId": "%s",
-            "filesystemId": %s
-        }`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
 
-		resp2, err := http.Post(
-			req.APIServerEndpoint,
-			"application/json",
-			bytes.NewBufferString(streamPayload),
-		)
-		if err != nil {
-			a.Log(logger.Error, "Metadata POST error: %v", err)
-			return
+		if req.APIServerEndpoint != "" {
+			streamPayload := fmt.Sprintf(`{
+				"organization": "%s",
+				"cameraId": %s,
+				"streamId": "%s",
+				"filesystemId": %s
+			}`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
+
+			resp2, err := http.Post(
+				req.APIServerEndpoint,
+				"application/json",
+				bytes.NewBufferString(streamPayload),
+			)
+			if err != nil {
+				a.Log(logger.Error, "Metadata POST error: %v", err)
+				return
+			}
+			defer resp2.Body.Close()
+			if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
+				bodyBytes, _ := io.ReadAll(resp2.Body)
+				a.Log(logger.Error, "API server returned %d: %s", resp2.StatusCode, string(bodyBytes))
+				return
+			}
+			a.Log(logger.Info, "Metadata POST to API server successful for camera=%s", req.CameraID)
 		}
-		defer resp2.Body.Close()
-		if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
-			bodyBytes, _ := io.ReadAll(resp2.Body)
-			a.Log(logger.Error, "API server returned %d: %s", resp2.StatusCode, string(bodyBytes))
-			return
-		}
-		a.Log(logger.Info, "Metadata POST to API server successful for camera=%s", req.CameraID)
 	}()
 }
 
