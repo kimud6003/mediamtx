@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"regexp"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -88,6 +89,18 @@ func recordingsOfPath(
 	}
 
 	return ret
+}
+
+var twoInts = regexp.MustCompile(`\d+`)
+
+// in: "248*140" | "248x140" | "248:140" | " 248  x  140 "
+// out: "248:140" (유효하지 않으면 기본값 반환)
+func normalizeSize(in string, def string) string {
+	nums := twoInts.FindAllString(in, -1)
+	if len(nums) >= 2 {
+		return fmt.Sprintf("%s:%s", nums[0], nums[1])
+	}
+	return def
 }
 
 type apiAuthManager interface {
@@ -308,13 +321,72 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 
 	ctx.JSON(http.StatusAccepted, gin.H{"status": "thumbnail capture started"})
 
+	hasGpu := false
+	a.mutex.RLock()
+	confSnapshot := a.Conf
+	a.mutex.RUnlock()
+	if confSnapshot != nil {
+		if pconf, _, err := conf.FindPathConf(confSnapshot.Paths, req.RTSPPath); err == nil && pconf != nil {
+			hasGpu = pconf.HasGpu
+		}
+	}
+
 	go func() {
 		const rtspHost = "127.0.0.1"
-		cmd := exec.Command("bash", "-c", fmt.Sprintf(`ffmpeg -y -i "rtsp://%s:%d/%s" -vf scale=%s -vframes 1 %s && ffmpeg -y -i "rtsp://%s:%d/%s" -vf scale=%s -vframes 1 %s`,
-			rtspHost, req.RTSPPort, req.RTSPPath, req.CameraRoiDefaultSize, req.FHDImage,
-			rtspHost, req.RTSPPort, req.RTSPPath, req.CameraThumbnailDefaultSize, req.SmallImage,
-		))
+		rtspURL := fmt.Sprintf("rtsp://%s:%d/%s", rtspHost, req.RTSPPort, req.RTSPPath)
 
+		codecCmd := exec.Command("bash", "-c",
+			fmt.Sprintf(`ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "%s"`, rtspURL))
+		codecOut, err := codecCmd.Output()
+		if err != nil {
+			a.Log(logger.Error, "ffprobe error for cameraID=%s: %v\n%s", req.CameraID, err, codecOut)
+			return
+		}
+		codec := strings.TrimSpace(string(codecOut))
+		
+		var decoder string
+
+		const DEFAULT_SIZE = "248:140"
+
+		size := normalizeSize(req.CameraThumbnailDefaultSize, DEFAULT_SIZE)
+
+		fmt.Printf("hasGpu=%v (path=%s) (codec=%s)\n", hasGpu, req.RTSPPath, codec)
+
+		if hasGpu {
+			if codec == "hevc" {
+				//h.265 GPU
+				decoder = fmt.Sprintf(
+					`ffmpeg -y -rtsp_transport tcp -analyzeduration 10M -probesize 10M -hwaccel cuda -hwaccel_output_format cuda -skip_frame nokey -i "%s" -vf "hwdownload,format=nv12,setsar=1,format=yuvj420p" -frames:v 1 -q:v 2 -an %s && ffmpeg -i %s -vf scale=%s:flags=lanczos %s`,
+					rtspURL, req.FHDImage,
+					req.FHDImage, size, req.SmallImage,
+				)
+			} else {
+				//h.264 GPU
+				decoder = fmt.Sprintf(
+					`ffmpeg -y -rtsp_transport tcp -analyzeduration 10M -probesize 10M -hwaccel cuda -hwaccel_output_format cuda -skip_frame nokey -i "%s" -vf "hwdownload,format=nv12,setsar=1,format=yuvj420p" -frames:v 1 -q:v 2 -an %s && ffmpeg -i %s -vf scale=%s:flags=lanczos %s`,
+					rtspURL, req.FHDImage,
+					req.FHDImage, size, req.SmallImage,
+				)
+			}
+		} else {
+			if codec == "hevc" {
+				// h.265 CPU
+				decoder = fmt.Sprintf(
+					`ffmpeg -y -hwaccel none -c:v hevc -skip_frame nokey -i "%s" -vframes 1 %s && ffmpeg -i %s -vf scale=%s:flags=lanczos %s`,
+					rtspURL, req.FHDImage,
+					req.FHDImage, size, req.SmallImage,
+				)
+			} else {
+				// h.264 등 기타 CPU
+				decoder = fmt.Sprintf(
+					`ffmpeg -y -i "%s" -vframes 1 %s && ffmpeg -i %s -vf scale=%s:flags=lanczos %s`,
+					rtspURL, req.FHDImage,
+					req.FHDImage, size, req.SmallImage,
+				)
+			}
+		}
+
+		cmd := exec.Command("bash", "-c", decoder)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			a.Log(logger.Error, "FFmpeg error for cameraID=%s: %v\n%s", req.CameraID, err, out)
@@ -324,8 +396,8 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 
 		const minioUrl = "http://minio.data-lake.svc.cluster.local:9000"
 		mcCmd := exec.Command("bash", "-c", fmt.Sprintf(`mc alias set minio %s %s %s &&
-			mc cp %s minio/%s/%s/%s &&
-			mc cp %s minio/%s/%s/%s`,
+            mc cp %s minio/%s/%s/%s &&
+            mc cp %s minio/%s/%s/%s`,
 			minioUrl, req.AccessKey, req.SecretKey,
 			req.FHDImage, req.MinioBucket, req.ThumbnailDir, req.FHDImage,
 			req.SmallImage, req.MinioBucket, req.ThumbnailDir, req.SmallImage,
@@ -346,12 +418,12 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		fps := probeFPS(req.RTSPPort, req.RTSPPath)
 
 		thumbnailPayload := fmt.Sprintf(`{
-			"organization": "%s",
-			"width": "%s",
-			"height": "%s",
-			"fps": "%s",
-			"thumbnailDir": "%s"
-		}`, req.Organization, width, height, fps, req.ThumbnailDir)
+            "organization": "%s",
+            "width": "%s",
+            "height": "%s",
+            "fps": "%s",
+            "thumbnailDir": "%s"
+        }`, req.Organization, width, height, fps, req.ThumbnailDir)
 
 		reqPatch, err := http.NewRequest(http.MethodPatch,
 			req.CronServerHost+"/thumbnail/"+req.CameraID,
@@ -376,11 +448,11 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		a.Log(logger.Info, "Metadata PATCH to cron server successful for camera=%s", req.CameraID)
 
 		streamPayload := fmt.Sprintf(`{
-			"organization": "%s",
-			"cameraId": %s,
-			"streamId": "%s",
-			"filesystemId": %s
-		}`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
+            "organization": "%s",
+            "cameraId": %s,
+            "streamId": "%s",
+            "filesystemId": %s
+        }`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
 
 		resp2, err := http.Post(
 			req.APIServerEndpoint,

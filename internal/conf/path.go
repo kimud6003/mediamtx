@@ -216,6 +216,7 @@ type Path struct {
 	RunOnRecordSegmentCreate   string   `json:"runOnRecordSegmentCreate"`
 	RunOnRecordSegmentComplete string   `json:"runOnRecordSegmentComplete"`
 	PiaWebrtcDelay             int      `json:"piaWebrtcDelay"`
+	HasGpu					   bool     `json:"hasGpu"`
 }
 
 func (pconf *Path) setDefaults() {
@@ -261,6 +262,7 @@ func (pconf *Path) setDefaults() {
 	pconf.RunOnDemandStartTimeout = 10 * Duration(time.Second)
 	pconf.RunOnDemandCloseAfter = 10 * Duration(time.Second)
 	pconf.PiaWebrtcDelay = 0
+	pconf.HasGpu = false
 }
 
 func newPath(defaults *Path, partial *OptionalPath) *Path {
