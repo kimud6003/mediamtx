@@ -29,15 +29,15 @@ RUN CGO_ENABLED=0 go build -o /app/mediamtx .
 FROM nvcr.io/nvidia/cuda:12.0.0-cudnn8-runtime-ubuntu22.04
 
 # 필수 패키지 설치
-RUN apt-get update && apt-get install --no-cache \
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    ca-certificates \
     bash \
-    git \
-    make \
-    ffmpeg \
-    build-base \
-    libstdc++ \
     curl \
-    vim
+    ffmpeg \
+    libstdc++6 \
+    vim \
+    && rm -rf /var/lib/apt/lists/*
 
 # MinIO Client(mc) 설치
 RUN mkdir -p /root/minio-binaries && \
