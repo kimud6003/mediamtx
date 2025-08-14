@@ -25,7 +25,8 @@ RUN CGO_ENABLED=0 go build -o /app/mediamtx .
 
 
 # 2. Run Stage: 경량 이미지로 실행 환경 만들기
-FROM alpine:latest
+# FROM alpine:latest
+FROM nvcr.io/nvidia/cuda:12.0.0-cudnn8-runtime-ubuntu22.04
 
 # 필수 패키지 설치
 RUN apk update && apk add --no-cache \
