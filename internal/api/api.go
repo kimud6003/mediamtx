@@ -331,8 +331,7 @@ func (a *API) handleThumbnail(ctx *gin.Context) {
 			hasGpu = pconf.HasGpu
 		}
 	}
-	// rtspHost := os.Getenv("RTSP_HOST")
-	// rtspPort := os.Getenv("RTSP_PORT")
+
 	defaultSize := os.Getenv("DEFAULT_SIZE")
 
 	rtspURL := req.VideoStreamUrl
