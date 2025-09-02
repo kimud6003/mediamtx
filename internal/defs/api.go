@@ -386,20 +386,28 @@ type APIRecordingList struct {
 
 // ThumbnailUploadRequest defines the expected JSON body for thumbnail upload.
 type ThumbnailUploadRequest struct {
-	RTSPPort                  int    `json:"rtspPort"`
-	RTSPPath                  string `json:"rtspPath"`
-	FHDImage                  string `json:"fhdImage"`
-	SmallImage                string `json:"smallImage"`
-	MinioBucket               string `json:"minioBucket"`
-	AccessKey                 string `json:"accessKey"`
-	SecretKey                 string `json:"secretKey"`
-	CameraRoiDefaultSize      string `json:"cameraRoiDefaultSize"`
+	RTSPPort                   int    `json:"rtspPort"`
+	RTSPPath                   string `json:"rtspPath"`
+	FHDImage                   string `json:"fhdImage"`
+	SmallImage                 string `json:"smallImage"`
+	MinioBucket                string `json:"minioBucket"`
+	AccessKey                  string `json:"accessKey"`
+	SecretKey                  string `json:"secretKey"`
+	CameraRoiDefaultSize       string `json:"cameraRoiDefaultSize"`
 	CameraThumbnailDefaultSize string `json:"cameraThumbnailDefaultSize"`
-	CameraID                  string `json:"cameraId"`
-	CronServerHost            string `json:"cronServerHost"`
-	Organization              string `json:"organization"`
-	APIServerEndpoint         string `json:"apiServerEndpoint"`
-	VideoID                   string `json:"videoId"`
-	FilesystemID              string `json:"filesystemId"`
-	ThumbnailDir              string `json:"thumbnailDir"`
+	CameraID                   string `json:"cameraId"`
+	CronServerHost             string `json:"cronServerHost"`
+	Organization               string `json:"organization"`
+	APIServerEndpoint          string `json:"apiServerEndpoint"`
+	VideoID                    string `json:"videoId"`
+	FilesystemID               string `json:"filesystemId"`
+	ThumbnailDir               string `json:"thumbnailDir"`
+}
+
+// ThumbnailRequest defines the expected JSON body for creating roi thumbnail or event thumbnail.
+type ThumbnailRequest struct {
+	VideoStreamUrl string `json:"videoStreamUrl"`
+	Filename      string `json:"filename"`
+	Key           string `json:"key"`
+	Resolution    string `json:"resolution"`
 }

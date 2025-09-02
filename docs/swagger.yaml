@@ -38,6 +38,8 @@ definitions:
         type: boolean
       fallback:
         type: string
+      hasGpu:
+        type: boolean
       maxReaders:
         type: integer
       name:
@@ -46,6 +48,8 @@ definitions:
       overridePublisher:
         description: Publisher source
         type: boolean
+      piaWebrtcDelay:
+        type: integer
       playback:
         description: deprecated
         type: boolean
@@ -774,6 +778,17 @@ definitions:
     x-enum-varnames:
     - APIWebRTCSessionStateRead
     - APIWebRTCSessionStatePublish
+  defs.ThumbnailRequest:
+    properties:
+      filename:
+        type: string
+      key:
+        type: string
+      resolution:
+        type: string
+      videoStreamUrl:
+        type: string
+    type: object
   defs.ThumbnailUploadRequest:
     properties:
       accessKey:
@@ -803,6 +818,8 @@ definitions:
       secretKey:
         type: string
       smallImage:
+        type: string
+      thumbnailDir:
         type: string
       videoId:
         type: string
@@ -1653,6 +1670,37 @@ paths:
       summary: List SRT connections
       tags:
       - srt
+  /v3/thumbnail:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Thumbnail request payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/defs.ThumbnailRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/defs.APIError'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/defs.APIError'
+      summary: Capture thumbnails and upload minio
+      tags:
+      - thumbnail
   /v3/thumbnail/upload:
     post:
       consumes:

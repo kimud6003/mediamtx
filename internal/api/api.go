@@ -16,12 +16,12 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"regexp"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -170,6 +170,7 @@ func (a *API) Initialize() error {
 	group.GET("/paths/list", a.onPathsList)
 	group.GET("/paths/get/*name", a.onPathsGet)
 
+	group.POST("/thumbnail", a.handleThumbnail)
 	group.POST("/thumbnail/upload", a.handleThumbnailUpload)
 
 	if !interfaceIsEmpty(a.HLSServer) {
@@ -302,6 +303,147 @@ func (a *API) middlewareAuth(ctx *gin.Context) {
 	}
 }
 
+// @Summary Capture thumbnails and upload minio
+// @Tags thumbnail
+// @Accept json
+// @Produce json
+// @Param request body defs.ThumbnailRequest true "Thumbnail request payload"
+// @Success 200 {object} map[string]string
+// @Failure 400 {object} defs.APIError
+// @Failure 500 {object} defs.APIError
+// @Router /v3/thumbnail [post]
+func (a *API) handleThumbnail(ctx *gin.Context) {
+	var req defs.ThumbnailRequest
+
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		a.writeError(ctx, http.StatusBadRequest, err)
+		return
+	}
+
+	ctx.JSON(http.StatusAccepted, gin.H{"status": "thumbnail capture started"})
+
+	hasGpu := false
+	a.mutex.RLock()
+	confSnapshot := a.Conf
+	a.mutex.RUnlock()
+	if confSnapshot != nil {
+		if pconf, _, err := conf.FindPathConf(confSnapshot.Paths, req.VideoStreamUrl); err == nil && pconf != nil {
+			hasGpu = pconf.HasGpu
+		}
+	}
+	// rtspHost := os.Getenv("RTSP_HOST")
+	// rtspPort := os.Getenv("RTSP_PORT")
+	defaultSize := os.Getenv("DEFAULT_SIZE")
+
+	rtspURL := req.VideoStreamUrl
+
+	codecCmd := exec.Command("bash", "-c",
+		fmt.Sprintf(`ffprobe -rtsp_transport tcp -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "%s"`, rtspURL))
+
+	out, err := codecCmd.CombinedOutput()
+	codec := strings.TrimSpace(string(out))
+
+	if codec == "" {
+		a.Log(logger.Error, "ffprobe failed for VideoStreamUrl=%s: %v\n%s", req.VideoStreamUrl, err, string(out))
+		return
+	}
+
+	a.Log(logger.Debug, "ffprobe result for %s: codec=%s (rawErr=%v)", req.VideoStreamUrl, codec, err)
+
+	size := normalizeSize(req.Resolution, defaultSize)
+
+	fmt.Printf("hasGpu=%v (path=%s) (codec=%s)\n", hasGpu, req.VideoStreamUrl, codec)
+
+	if err := a.generateThumbnails(rtspURL, codec, size, hasGpu, req); err != nil {
+		a.Log(logger.Error, "Thumbnail generation failed for key=%s", req.Key)
+		return
+	}
+
+	if err := a.uploadToMinio(req); err != nil {
+		a.Log(logger.Error, "MinIO upload failed for key=%s", req.Key)
+		return
+	}
+
+	if err := a.cleanupLocalThumbnail(req); err != nil {
+		a.Log(logger.Error, "Cleanup failed for key=%s: %v", req.Key, err)
+	}
+
+	ctx.Status(http.StatusOK)
+}
+
+func (a *API) generateThumbnails(rtspURL, codec, size string, hasGpu bool, req defs.ThumbnailRequest) error {
+	var decoder string
+
+	if hasGpu {
+		if codec == "hevc" {
+			// h.265 GPU
+			decoder = fmt.Sprintf(
+				`ffmpeg -y -rtsp_transport tcp -analyzeduration 10M -probesize 10M -hwaccel cuda -hwaccel_output_format cuda -skip_frame nokey -i "%s" -vf "hwdownload,format=nv12,setsar=1,format=yuvj420p" -frames:v 1 -q:v 2 -an %s`,
+				rtspURL, req.Filename,
+			)
+		} else {
+			// h.264 GPU
+			decoder = fmt.Sprintf(
+				`ffmpeg -y -rtsp_transport tcp -analyzeduration 10M -probesize 10M -hwaccel cuda -hwaccel_output_format cuda -skip_frame nokey -i "%s" -vf "hwdownload,format=nv12,setsar=1,format=yuvj420p" -frames:v 1 -q:v 2 -an %s`,
+				rtspURL, req.Filename,
+			)
+		}
+	} else {
+		if codec == "hevc" {
+			// h.265 CPU
+			decoder = fmt.Sprintf(
+				`ffmpeg -y -hwaccel none -c:v hevc -skip_frame nokey -i "%s" -vframes 1 %s`,
+				rtspURL, req.Filename,
+			)
+		} else {
+			// h.264 등 기타 CPU
+			decoder = fmt.Sprintf(
+				`ffmpeg -y -i "%s" -vframes 1 %s`,
+				rtspURL, req.Filename,
+			)
+		}
+	}
+
+	cmd := exec.Command("bash", "-c", decoder)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		a.Log(logger.Error, "FFmpeg error for key=%s: %v\n%s", req.Key, err, out)
+		return err
+	}
+
+	a.Log(logger.Info, "FFmpeg thumbnail generated: %s", req.Filename)
+	return nil
+}
+
+func (a *API) uploadToMinio(req defs.ThumbnailRequest) error {
+	minioUrl := os.Getenv("MINIO_URL")
+	bucket := os.Getenv("MINIO_THUMBNAIL_BUCKET")
+
+	mcCmd := exec.Command("bash", "-c", fmt.Sprintf(
+		`mc alias set minio %s %s %s &&
+		 mc cp %s minio/%s/%s`,
+		minioUrl, os.Getenv("MINIO_ACCESS_KEY"), os.Getenv("MINIO_SECRET_KEY"),
+		req.Filename, bucket, req.Key,
+	))
+
+	if out, err := mcCmd.CombinedOutput(); err != nil {
+		a.Log(logger.Error, "MinIO upload error for key=%s: %v\n%s", req.Key, err, out)
+		return err
+	}
+
+	a.Log(logger.Info, "MinIO upload successful: bucket=%s, key=%s", bucket, req.Key)
+	return nil
+}
+
+func (a *API) cleanupLocalThumbnail(req defs.ThumbnailRequest) error {
+	if err := os.Remove(req.Filename); err != nil && !os.IsNotExist(err) {
+		a.Log(logger.Error, "Thumbnail cleanup error for key=%s: %v", req.Key, err)
+		return err
+	}
+
+	a.Log(logger.Info, "Local thumbnail file cleaned: %s", req.Filename)
+	return nil
+}
+
 // @Summary Capture thumbnails and update metadata
 // @Tags thumbnail
 // @Accept json
@@ -343,7 +485,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 			return
 		}
 		codec := strings.TrimSpace(string(codecOut))
-		
+
 		var decoder string
 
 		const DEFAULT_SIZE = "248:140"
@@ -417,6 +559,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		height := probeValue(req.RTSPPort, req.RTSPPath, "height")
 		fps := probeFPS(req.RTSPPort, req.RTSPPath)
 
+		// TODO: MSA로 변경하면 thumbnailPayload 에 cameraId 추가 필요
 		thumbnailPayload := fmt.Sprintf(`{
             "organization": "%s",
             "width": "%s",
@@ -425,6 +568,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
             "thumbnailDir": "%s"
         }`, req.Organization, width, height, fps, req.ThumbnailDir)
 
+		// TODO: MSA로 변경하면 req.CronServerHost 대신 camera server 주소를 사용, cameraID 요청 param에서 제거 필요
 		reqPatch, err := http.NewRequest(http.MethodPatch,
 			req.CronServerHost+"/thumbnail/"+req.CameraID,
 			bytes.NewBufferString(thumbnailPayload),
@@ -446,7 +590,6 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 			return
 		}
 		a.Log(logger.Info, "Metadata PATCH to cron server successful for camera=%s", req.CameraID)
-
 
 		if req.APIServerEndpoint != "" {
 			streamPayload := fmt.Sprintf(`{
