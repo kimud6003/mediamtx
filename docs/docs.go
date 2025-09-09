@@ -1299,6 +1299,54 @@ const docTemplate = `{
                 }
             }
         },
+        "/v3/thumbnail": {
+            "post": {
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "thumbnail"
+                ],
+                "summary": "Capture thumbnails and upload minio",
+                "parameters": [
+                    {
+                        "description": "Thumbnail request payload",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/defs.ThumbnailRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/defs.APIError"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/defs.APIError"
+                        }
+                    }
+                }
+            }
+        },
         "/v3/thumbnail/upload": {
             "post": {
                 "consumes": [
@@ -1502,6 +1550,9 @@ const docTemplate = `{
                 "fallback": {
                     "type": "string"
                 },
+                "hasGpu": {
+                    "type": "boolean"
+                },
                 "maxReaders": {
                     "type": "integer"
                 },
@@ -1512,6 +1563,9 @@ const docTemplate = `{
                 "overridePublisher": {
                     "description": "Publisher source",
                     "type": "boolean"
+                },
+                "piaWebrtcDelay": {
+                    "type": "integer"
                 },
                 "playback": {
                     "description": "deprecated",
@@ -2511,6 +2565,23 @@ const docTemplate = `{
                 "APIWebRTCSessionStatePublish"
             ]
         },
+        "defs.ThumbnailRequest": {
+            "type": "object",
+            "properties": {
+                "filename": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "resolution": {
+                    "type": "string"
+                },
+                "videoStreamUrl": {
+                    "type": "string"
+                }
+            }
+        },
         "defs.ThumbnailUploadRequest": {
             "type": "object",
             "properties": {
@@ -2554,6 +2625,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "smallImage": {
+                    "type": "string"
+                },
+                "thumbnailDir": {
                     "type": "string"
                 },
                 "videoId": {
