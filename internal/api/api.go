@@ -535,7 +535,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 		}
 		a.Log(logger.Info, "FFmpeg thumbnails generated for cameraID=%s", req.CameraID)
 
-		const minioUrl = "http://minio.data-lake.svc.cluster.local:9000"
+		const minioUrl = "http://minio.macs-api.svc.cluster.local:9000"
 		mcCmd := exec.Command("bash", "-c", fmt.Sprintf(`mc alias set minio %s %s %s &&
             mc cp %s minio/%s/%s/%s &&
             mc cp %s minio/%s/%s/%s`,
