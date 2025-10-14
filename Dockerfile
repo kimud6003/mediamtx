@@ -28,6 +28,7 @@ RUN apt-get update && \
     unzip \
     libstdc++6 \
     vim \
+    man-db \
     && rm -rf /var/lib/apt/lists/*
 
 # MinIO Client(mc) 설치
