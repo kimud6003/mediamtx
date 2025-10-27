@@ -569,7 +569,7 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 
 		// TODO: MSA로 변경하면 req.CronServerHost 대신 camera server 주소를 사용, cameraID 요청 param에서 제거 필요
 		reqPatch, err := http.NewRequest(http.MethodPatch,
-			req.CronServerHost+"/thumbnail/"+req.CameraID,
+			req.APIServerEndpoint+req.CameraID,
 			bytes.NewBufferString(thumbnailPayload),
 		)
 		if err != nil {
@@ -595,11 +595,16 @@ func (a *API) handleThumbnailUpload(ctx *gin.Context) {
 				"organization": "%s",
 				"cameraId": %s,
 				"streamId": "%s",
-				"filesystemId": %s
-			}`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID)
+				"filesystemId": %s,
+				"width": "%s",
+				"height": "%s",
+				"fps": "%s"
+			}`, req.Organization, req.CameraID, req.VideoID, req.FilesystemID, width, height, fps)
+
+			inferenceEndpoint := strings.Replace(req.APIServerEndpoint, "/api/thumbnail/", "/api/camera/ai/inference", 1)
 
 			resp2, err := http.Post(
-				req.APIServerEndpoint,
+				inferenceEndpoint,
 				"application/json",
 				bytes.NewBufferString(streamPayload),
 			)
